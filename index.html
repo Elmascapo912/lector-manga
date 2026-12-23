@@ -56,6 +56,17 @@ header #tema,header #tema:hover{order:-1;background:none;border:0;padding:0}
 #musica button{font:inherit;border:1px solid var(--line);border-radius:999px;padding:5px 12px;background:var(--panel);color:var(--ink)}
 #musica [aria-pressed=true]{background:#c81e2d;color:#fff}
 #musica a{color:var(--accent)}
+body.leyendo header{padding:4px 12px;gap:6px;font-size:14px}
+body.leyendo header .btn{display:none}
+body.leyendo h1{font-size:15px;font-style:normal;max-width:30ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+body.leyendo header button,body.leyendo header select{padding:3px 10px}
+body.leyendo #tema img{width:32px;height:32px}
+#visor{display:flex;overflow-x:auto;min-height:0}
+#visor[hidden]{display:none}
+#visor img{margin:0 auto;max-width:none;max-height:none;flex:none}
+body.limpio header,body.limpio #musica{display:none}
+#mostrar{position:fixed;top:8px;right:8px;z-index:4;opacity:.45;font:inherit;border:0;border-radius:999px;padding:4px 12px;background:#c81e2d;color:#fff;cursor:pointer}
+#mostrar:hover,#mostrar:focus-visible{opacity:1}
 </style></head><body>
 <header>
 <h1 id="titulo">Mi lector de manga</h1>
@@ -66,8 +77,10 @@ header #tema,header #tema:hover{order:-1;background:none;border:0;padding:0}
 <button id="btnMusica">♫ Música</button>
 <span id="controles" hidden>
 <button id="volver">Biblioteca</button>
-<select id="ajuste" aria-label="Ajuste"><option value="alto">Ajustar al alto</option><option value="ancho">Ajustar al ancho</option></select>
+<select id="ajuste" aria-label="Ajuste"><option value="alto">Ajustar al alto</option><option value="ancho">Ajustar al ancho</option><option value="original">Tamaño original</option></select>
 <select id="sentido" aria-label="Sentido"><option value="manga">Manga (derecha a izquierda)</option><option value="comic">Cómic (izquierda a derecha)</option></select>
+<button id="menos" aria-label="Achicar">−</button> <button id="zoom" title="Volver a 100%">100%</button> <button id="mas" aria-label="Agrandar">+</button>
+<button id="ocultar" title="Tecla H">Ocultar barra</button> <button id="pantalla" title="Tecla F">Pantalla completa</button>
 <button id="ant">Anterior</button> <span id="num"></span> <button id="sig">Siguiente</button>
 </span>
 </header>
@@ -79,13 +92,14 @@ header #tema,header #tema:hover{order:-1;background:none;border:0;padding:0}
 <button data-f="favoritos">Favoritos</button>
 </nav>
 <div id="lista"><p>Elegí la carpeta donde guardás tus mangas y cómics. Tus archivos no salen de tu PC.</p></div>
-<div id="visor" class="alto" hidden></div>
+<div id="visor" hidden></div>
 </main>
 <aside id="musica" aria-label="Música" hidden>
 <button data-m="jojo">JoJo’s</button> <button data-m="general">Lectura general</button> <button data-m="propia">Mi playlist</button>
 <iframe id="spotify" title="Reproductor de Spotify" allow="autoplay; encrypted-media; clipboard-write"></iframe>
 <a id="abrirSpotify" target="_blank" rel="noopener">Abrir en Spotify</a>
 </aside>
+<button id="mostrar" hidden>Mostrar barra</button>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <script>
 const $=id=>document.getElementById(id);
@@ -175,7 +189,7 @@ function estado(l){
   return{leido,leyendo:p>0&&!leido,avance:t&&(p>0||leido)?(p+1)/t*100:0,fav:leer("fav:"+l.nombre)==="1"};
 }
 function biblioteca(){
-  turno++;libro=null;mirar.disconnect();
+  turno++;libro=null;document.body.classList.remove("leyendo","limpio");$("mostrar").hidden=true;mirar.disconnect();
   $("visor").hidden=$("controles").hidden=true;$("visor").innerHTML="";
   $("lista").hidden=$("menu").hidden=$("buscar").hidden=false;$("titulo").textContent="Mi lector de manga";
   if(!libros.length){$("lista").innerHTML="<p>Tocá “Abrir carpeta” y elegí donde guardás tus mangas y cómics. Tus archivos no salen de tu PC.</p>";return}
@@ -226,7 +240,7 @@ async function abrir(l){
     const nuevas=l.paginas||await abrirLibro(l);
     if(!nuevas.length)throw new Error("No tiene imágenes adentro.");
     paginas.cerrar?.();paginas=nuevas;
-    libro=l;$("lista").hidden=$("menu").hidden=$("buscar").hidden=true;$("visor").hidden=$("controles").hidden=false;
+    libro=l;document.body.classList.add("leyendo");$("lista").hidden=$("menu").hidden=$("buscar").hidden=true;$("visor").hidden=$("controles").hidden=false;
     $("titulo").textContent=l.nombre.split("/").pop();
     guardar("tot:"+l.nombre,paginas.length);
     ir(Math.min(+leer("pag:"+l.nombre)||0,paginas.length-1));
@@ -241,19 +255,60 @@ async function ir(n){
     if(t!==turno)return;
     if(url)URL.revokeObjectURL(url);
     const img=new Image();img.src=url=URL.createObjectURL(blob);img.alt="Página "+(n+1);
-    img.onclick=ev=>{const izq=ev.offsetX<img.width/2;paso(izq===($("sentido").value==="manga")?1:-1)};
+    img.onclick=ev=>{
+      const x=ev.offsetX/img.width;
+      if(x>.35&&x<.65){limpio(!document.body.classList.contains("limpio"));return}
+      paso((x<.5)===($("sentido").value==="manga")?1:-1);
+    };
+    img.onload=ajustar;
     $("visor").replaceChildren(img);scrollTo(0,0);
     $("num").textContent=(n+1)+" / "+paginas.length;
     guardar("pag:"+libro.nombre,n);
   }catch(e){alert("No pude abrir la página: "+e.message)}
 }
 const paso=d=>ir(pos+d);
+let zoom=+leer("zoom")||1;
+function ajustar(){
+  const img=$("visor").querySelector("img");
+  $("zoom").textContent=Math.round(zoom*100)+"%";
+  if(!img||!img.naturalWidth)return;
+  const ancho=$("visor").clientWidth,alto=innerHeight-document.querySelector("header").offsetHeight;
+  const modo=$("ajuste").value;
+  const base=modo==="original"?img.naturalWidth:modo==="ancho"?Math.min(ancho,1100):Math.min(ancho,alto*img.naturalWidth/img.naturalHeight);
+  img.style.width=base*zoom+"px";
+  img.style.height="auto";
+}
+function cambiarZoom(z){zoom=Math.min(3,Math.max(.4,Math.round(z*10)/10));guardar("zoom",zoom);ajustar()}
+function limpio(si){
+  document.body.classList.toggle("limpio",si);
+  $("mostrar").hidden=!si;ajustar();
+}
+function pantalla(){
+  if(document.fullscreenElement)document.exitFullscreen();
+  else document.documentElement.requestFullscreen().catch(()=>{});
+}
+$("menos").onclick=()=>cambiarZoom(zoom-.1);
+$("mas").onclick=()=>cambiarZoom(zoom+.1);
+$("zoom").onclick=()=>cambiarZoom(1);
+$("ocultar").onclick=()=>limpio(true);
+$("mostrar").onclick=()=>limpio(false);
+$("pantalla").onclick=pantalla;
+addEventListener("resize",ajustar);
+addEventListener("keydown",e=>{
+  if(!libro||e.target.tagName==="INPUT"||e.ctrlKey||e.metaKey||e.altKey)return;
+  const k=e.key.toLowerCase();
+  if(k==="h")limpio(!document.body.classList.contains("limpio"));
+  else if(k==="f")pantalla();
+  else if(k==="+")cambiarZoom(zoom+.1);
+  else if(k==="-")cambiarZoom(zoom-.1);
+});
+$("ajuste").value=leer("ajuste")||"alto";
 
 $("carpeta").onchange=$("archivo").onchange=e=>{if(e.target.files.length)cargarArchivos(e.target.files);e.target.value=""};
 $("volver").onclick=biblioteca;
 $("ant").onclick=()=>paso(-1);
 $("sig").onclick=()=>paso(1);
-$("ajuste").onchange=e=>{$("visor").className=e.target.value;e.target.blur()};
+$("ajuste").onchange=e=>{guardar("ajuste",e.target.value);ajustar();e.target.blur()};
 $("sentido").onchange=e=>e.target.blur();
 addEventListener("keydown",e=>{
   if(!libro||e.target.tagName==="INPUT"||e.key!=="ArrowLeft"&&e.key!=="ArrowRight")return;
