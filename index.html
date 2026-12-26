@@ -67,6 +67,9 @@ body.leyendo #tema img{width:32px;height:32px}
 body.limpio header,body.limpio #musica{display:none}
 #mostrar{position:fixed;top:8px;right:8px;z-index:4;opacity:.45;font:inherit;border:0;border-radius:999px;padding:4px 12px;background:#c81e2d;color:#fff;cursor:pointer}
 #mostrar:hover,#mostrar:focus-visible{opacity:1}
+#sonando{display:flex;gap:6px;align-items:center;min-width:0}
+#cancion{max-width:32ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#musica p{margin:8px 0;font-size:14px}
 </style></head><body>
 <header>
 <h1 id="titulo">Mi lector de manga</h1>
@@ -74,6 +77,7 @@ body.limpio header,body.limpio #musica{display:none}
 <input id="buscar" type="search" placeholder="Buscar título" aria-label="Buscar título" style="font:inherit;padding:5px 10px">
 <label class="btn">Abrir carpeta<input id="carpeta" type="file" webkitdirectory></label>
 <label class="btn">Abrir archivo<input id="archivo" type="file" accept=".cbz,.zip,.cbr,.pdf" multiple></label>
+<span id="sonando" hidden><button id="spAnt" aria-label="Canción anterior">⏮</button><button id="spPlay" aria-label="Reproducir o pausar">⏯</button><button id="spSig" aria-label="Canción siguiente">⏭</button><span id="cancion" aria-live="polite"></span></span>
 <button id="btnMusica">♫ Música</button>
 <span id="controles" hidden>
 <button id="volver">Biblioteca</button>
@@ -96,6 +100,7 @@ body.limpio header,body.limpio #musica{display:none}
 </main>
 <aside id="musica" aria-label="Música" hidden>
 <button data-m="jojo">JoJo’s</button> <button data-m="general">Lectura general</button> <button data-m="propia">Mi playlist</button>
+<p><button id="conectar">Conectar con Spotify</button> <span id="estadoSp"></span></p>
 <iframe id="spotify" title="Reproductor de Spotify" allow="autoplay; encrypted-media; clipboard-write"></iframe>
 <a id="abrirSpotify" target="_blank" rel="noopener">Abrir en Spotify</a>
 </aside>
@@ -228,6 +233,71 @@ $("btnMusica").onclick=()=>{
   $("musica").hidden=!$("musica").hidden;
   if(!cargado)musica(libro&&!/jojo/i.test(libro.nombre)?"general":"jojo");
 };
+const CLIENT_ID="268af372be6849b48f1ea757eb928498";
+const REDIRECT="https://elmascapo912.github.io/lector-manga/";
+let player=null,dispositivo=null;
+const avisar=t=>$("estadoSp").textContent=t;
+const b64=bytes=>btoa(String.fromCharCode(...bytes)).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
+async function login(){
+  const verif=b64(crypto.getRandomValues(new Uint8Array(64)));
+  const reto=b64(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(verif))));
+  guardar("sp:verif",verif);
+  location.href="https://accounts.spotify.com/authorize?"+new URLSearchParams({
+    client_id:CLIENT_ID,response_type:"code",redirect_uri:REDIRECT,code_challenge_method:"S256",code_challenge:reto,
+    scope:"streaming user-read-email user-read-private user-modify-playback-state"});
+}
+async function pedirToken(datos){
+  const r=await fetch("https://accounts.spotify.com/api/token",{method:"POST",body:new URLSearchParams({client_id:CLIENT_ID,...datos})});
+  if(!r.ok)throw new Error("Spotify rechazó el inicio de sesión. Conectá de nuevo.");
+  const j=await r.json();
+  guardar("sp:token",j.access_token);
+  guardar("sp:vence",Date.now()+(j.expires_in-60)*1000);
+  if(j.refresh_token)guardar("sp:refresh",j.refresh_token);
+}
+async function token(){
+  if(Date.now()>+leer("sp:vence"))await pedirToken({grant_type:"refresh_token",refresh_token:leer("sp:refresh")});
+  return leer("sp:token");
+}
+async function tocar(){
+  if(!dispositivo)return;
+  const r=await fetch("https://api.spotify.com/v1/me/player/play?device_id="+dispositivo,{method:"PUT",
+    headers:{Authorization:"Bearer "+await token(),"Content-Type":"application/json"},
+    body:JSON.stringify({context_uri:"spotify:"+MUSICA[modo].replace("/",":")})});
+  avisar(r.ok?"Conectado":"No pude reproducir esa playlist (error "+r.status+").");
+}
+function iniciarReproductor(){
+  $("conectar").hidden=true;$("spotify").hidden=true;avisar("Conectando…");
+  window.onSpotifyWebPlaybackSDKReady=()=>{
+    player=new Spotify.Player({name:"Lector de manga",volume:.5,getOAuthToken:cb=>token().then(cb).catch(fallo)});
+    player.addListener("ready",d=>{dispositivo=d.device_id;$("sonando").hidden=false;avisar("Conectado. Tocá una playlist.")});
+    player.addListener("player_state_changed",e=>{
+      const t=e?.track_window.current_track;
+      $("cancion").textContent=t?t.name+" · "+t.artists.map(a=>a.name).join(", "):"";
+      $("cancion").title=$("cancion").textContent;
+      $("spPlay").textContent=!e||e.paused?"▶":"⏸";
+    });
+    for(const ev of ["initialization_error","authentication_error","account_error","playback_error"])
+      player.addListener(ev,d=>fallo(new Error(d.message)));
+    player.connect();
+  };
+  const sc=document.createElement("script");sc.src="https://sdk.scdn.co/spotify-player.js";document.body.append(sc);
+}
+function fallo(e){avisar(e.message);$("conectar").hidden=false;$("spotify").hidden=false}
+for(const b of $("musica").querySelectorAll("[data-m]"))b.addEventListener("click",()=>{
+  player?.activateElement();tocar().catch(fallo);
+});
+$("conectar").onclick=login;
+$("spPlay").onclick=()=>{player.activateElement();player.togglePlay()};
+$("spAnt").onclick=()=>player.previousTrack();
+$("spSig").onclick=()=>player.nextTrack();
+(async()=>{
+  const q=new URLSearchParams(location.search),code=q.get("code");
+  try{
+    if(code||q.get("error"))history.replaceState(null,"",location.pathname);
+    if(code)await pedirToken({grant_type:"authorization_code",code,redirect_uri:REDIRECT,code_verifier:leer("sp:verif")});
+    if(leer("sp:refresh")){await token();iniciarReproductor()}
+  }catch(e){fallo(e)}
+})();
 $("buscar").oninput=biblioteca;
 for(const b of $("menu").children)b.onclick=()=>{
   filtro=b.dataset.f;
